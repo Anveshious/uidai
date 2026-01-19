@@ -7,7 +7,7 @@ Purpose:
 - Predict child & adult biometric update demand
 - Detect abnormal biometric activity
 """
-
+import os
 import pandas as pd
 import numpy as np
 import joblib
@@ -21,12 +21,16 @@ from sklearn.ensemble import RandomForestRegressor, IsolationForest
 # CONFIGURATION
 # -------------------------------------------------
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(BASE_DIR, "api_data_aadhar_biometric")
+
 DATA_FILES = [
-    "api_data_aadhar_biometric_0_500000.csv",
-    "api_data_aadhar_biometric_500000_1000000.csv",
-    "api_data_aadhar_biometric_1000000_1500000.csv",
-    "api_data_aadhar_biometric_1500000_2000000.csv"
+    os.path.join(DATA_DIR, "api_data_aadhar_biometric_0_500000.csv"),
+    os.path.join(DATA_DIR, "api_data_aadhar_biometric_500000_1000000.csv"),
+    os.path.join(DATA_DIR, "api_data_aadhar_biometric_1000000_1500000.csv"),
+    os.path.join(DATA_DIR, "api_data_aadhar_biometric_1500000_1861108.csv"),
 ]
+
 
 RANDOM_STATE = 42
 
@@ -49,7 +53,15 @@ def load_and_merge_data(files):
 
 def clean_data(df):
     """Clean and validate biometric data."""
-    df['date'] = pd.to_datetime(df['date'])
+
+    df['date'] = pd.to_datetime(
+        df['date'],
+        dayfirst=True,
+        errors='coerce'
+    )
+
+    df = df.dropna(subset=['date'])
+
     df.fillna(0, inplace=True)
 
     df = df[
@@ -58,7 +70,6 @@ def clean_data(df):
     ]
 
     return df
-
 
 # -------------------------------------------------
 # FEATURE ENGINEERING
@@ -145,6 +156,10 @@ def evaluate_model(name, y_true, y_pred):
 # -------------------------------------------------
 
 def main():
+
+    print("\nChecking data files:")
+    for f in DATA_FILES:
+        print(f, "->", os.path.exists(f))
 
     # Step 1: Load data
     df = load_and_merge_data(DATA_FILES)

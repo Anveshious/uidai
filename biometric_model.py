@@ -22,6 +22,8 @@ from sklearn.ensemble import RandomForestRegressor, IsolationForest
 # -------------------------------------------------
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+MODEL_DIR = os.path.join(BASE_DIR, "models")
+os.makedirs(MODEL_DIR, exist_ok=True)
 DATA_DIR = os.path.join(BASE_DIR, "api_data_aadhar_biometric")
 
 DATA_FILES = [
@@ -31,6 +33,11 @@ DATA_FILES = [
     os.path.join(DATA_DIR, "api_data_aadhar_biometric_1500000_1861108.csv"),
 ]
 
+CHILD_MODEL_PATH = os.path.join(MODEL_DIR, "child_biometric_model.pkl")
+ADULT_MODEL_PATH = os.path.join(MODEL_DIR, "adult_biometric_model.pkl")
+ANOMALY_MODEL_PATH = os.path.join(MODEL_DIR, "biometric_anomaly_model.pkl")
+STATE_ENCODER_PATH = os.path.join(MODEL_DIR, "state_encoder.pkl")
+DISTRICT_ENCODER_PATH = os.path.join(MODEL_DIR, "district_encoder.pkl")
 
 RANDOM_STATE = 42
 
@@ -150,6 +157,91 @@ def evaluate_model(name, y_true, y_pred):
     print(f"{name} MAE  : {mae:.2f}")
     print(f"{name} RMSE : {rmse:.2f}\n")
 
+# -------------------------------------------------
+# TRENDS ANALYSIS
+# -------------------------------------------------
+
+def biometric_trends(df):
+    """
+    Analyze month-wise biometric trends.
+    """
+    trends = (
+        df.groupby(['year', 'month'])[['bio_age_5_17', 'bio_age_17_plus']]
+          .sum()
+          .reset_index()
+    )
+
+    trends['total_biometrics'] = (
+        trends['bio_age_5_17'] + trends['bio_age_17_plus']
+    )
+
+    print("\n--- BIOMETRIC TRENDS (MONTHLY) ---")
+    print(trends.tail(12))
+
+    return trends
+
+
+# -------------------------------------------------
+# HOTSPOT DETECTION
+# -------------------------------------------------
+
+def biometric_hotspots(df):
+    """
+    Identify biometric and anomaly hotspots.
+    """
+
+    # High biometric volume districts
+    volume_hotspots = (
+        df.groupby(['state', 'district'])['bio_total']
+          .mean()
+          .sort_values(ascending=False)
+          .head(10)
+          .reset_index()
+    )
+
+    # High anomaly districts
+    anomaly_hotspots = (
+        df[df['anomaly_flag'] == 'Anomaly']
+        .groupby(['state', 'district'])
+        .size()
+        .sort_values(ascending=False)
+        .head(10)
+        .reset_index(name='anomaly_count')
+    )
+
+    print("\n--- BIOMETRIC VOLUME HOTSPOTS (TOP 10) ---")
+    print(volume_hotspots)
+
+    print("\n--- ANOMALY HOTSPOTS (TOP 10) ---")
+    print(anomaly_hotspots)
+
+    return volume_hotspots, anomaly_hotspots
+
+def load_or_train_models(X_train, y_child_train, y_adult_train):
+    """
+    Load models if they exist, otherwise train them.
+    """
+
+    if (
+        os.path.exists(CHILD_MODEL_PATH) and
+        os.path.exists(ADULT_MODEL_PATH) and
+        os.path.exists(ANOMALY_MODEL_PATH)
+    ):
+        print("\nLoading existing trained models...")
+
+        child_model = joblib.load(CHILD_MODEL_PATH)
+        adult_model = joblib.load(ADULT_MODEL_PATH)
+        anomaly_model = joblib.load(ANOMALY_MODEL_PATH)
+
+        return child_model, adult_model, anomaly_model
+
+    print("\nTraining models from scratch...")
+
+    child_model, adult_model = train_models(
+        X_train, y_child_train, y_adult_train
+    )
+
+    return child_model, adult_model, None
 
 # -------------------------------------------------
 # MAIN PIPELINE
@@ -157,9 +249,9 @@ def evaluate_model(name, y_true, y_pred):
 
 def main():
 
-    print("\nChecking data files:")
-    for f in DATA_FILES:
-        print(f, "->", os.path.exists(f))
+    #print("\nChecking data files:")
+    #for f in DATA_FILES:
+    #    print(f, "->", os.path.exists(f))
 
     # Step 1: Load data
     df = load_and_merge_data(DATA_FILES)
@@ -193,8 +285,8 @@ def main():
     y_child_train, y_child_test = y_child.iloc[:split_idx], y_child.iloc[split_idx:]
     y_adult_train, y_adult_test = y_adult.iloc[:split_idx], y_adult.iloc[split_idx:]
 
-    # Step 6: Train models
-    child_model, adult_model = train_models(
+        # Step 6: Load or train models
+    child_model, adult_model, anomaly_model = load_or_train_models(
         X_train, y_child_train, y_adult_train
     )
 
@@ -204,29 +296,44 @@ def main():
     evaluate_model("Adult Biometric", y_adult_test, adult_model.predict(X_test))
 
     # Step 8: Anomaly detection
-    anomaly_features = df[['bio_total', 'bio_ratio', 'bio_total_rolling_3']]
+    if anomaly_model is None:
+        anomaly_features = df[['bio_total', 'bio_ratio', 'bio_total_rolling_3']]
 
-    anomaly_model = IsolationForest(
-        n_estimators=150,
-        contamination=0.05,
-        random_state=RANDOM_STATE
-    )
+        anomaly_model = IsolationForest(
+            n_estimators=150,
+            contamination=0.05,
+            random_state=RANDOM_STATE
+        )
 
-    df['anomaly_flag'] = anomaly_model.fit_predict(anomaly_features)
+        df['anomaly_flag'] = anomaly_model.fit_predict(anomaly_features)
+        anomaly_model_trained = True
+    else:
+        anomaly_features = df[['bio_total', 'bio_ratio', 'bio_total_rolling_3']]
+        df['anomaly_flag'] = anomaly_model.predict(anomaly_features)
+        anomaly_model_trained = False
+
     df['anomaly_flag'] = df['anomaly_flag'].map({1: 'Normal', -1: 'Anomaly'})
 
     print("Anomaly Summary:")
     print(df['anomaly_flag'].value_counts())
 
     # Step 9: Save models
-    joblib.dump(child_model, "child_biometric_model.pkl")
-    joblib.dump(adult_model, "adult_biometric_model.pkl")
-    joblib.dump(anomaly_model, "biometric_anomaly_model.pkl")
-    joblib.dump(state_encoder, "state_encoder.pkl")
-    joblib.dump(district_encoder, "district_encoder.pkl")
+    if anomaly_model_trained:
+        joblib.dump(child_model, CHILD_MODEL_PATH)
+        joblib.dump(adult_model, ADULT_MODEL_PATH)
+        joblib.dump(anomaly_model, ANOMALY_MODEL_PATH)
+        joblib.dump(state_encoder, STATE_ENCODER_PATH)
+        joblib.dump(district_encoder, DISTRICT_ENCODER_PATH)
+        
+        print("\nModels trained and saved successfully in /models directory.")
+    else:
+        print("\nExisting models reused. No retraining performed.")
 
-    print("\nAll models saved successfully.")
+    # Step 10: Trend analysis
+    trends_df = biometric_trends(df)
 
+    # Step 11: Hotspot detection
+    volume_hotspots, anomaly_hotspots = biometric_hotspots(df)
 
 if __name__ == "__main__":
     main()

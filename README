@@ -1,0 +1,16 @@
+# Biometric Analytics Module (UIDAI)
+
+## What this does
+- Predicts child and adult biometric volumes
+- Detects anomalies in biometric data
+- Identifies trends and district hotspots
+
+## Folder structure
+- → model training & analysis code
+- `models/` → trained models & encoders
+- `data/` → Aadhaar biometric CSV files
+
+## How to run
+```bash
+pip install -r requirements.txt
+python biometric_model.py

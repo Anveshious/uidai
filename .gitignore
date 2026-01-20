@@ -1,0 +1,16 @@
+# Virtual environment
+venv/
+
+# Large raw data
+api_data_aadhar_biometric/*.csv
+
+# Trained models
+models/*.pkl
+
+# Python cache
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store
+Thumbs.db
